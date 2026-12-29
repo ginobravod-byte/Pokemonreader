@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cotizador Pokémon TCG Chile</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#10162b">
+<link rel="icon" href="/icon-192.png">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#10162b;--panel:#19213d;--line:#2e3a63;--tx:#eef1fb;--mut:#9aa6cc;--yel:#ffcb3d;--red:#ff6b6b;--ok:#55d6a2}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,sans-serif;padding:14px}
+main{max-width:1200px;margin:auto}
+h1{margin:0;font-size:1.5rem;border-left:8px solid var(--yel);padding-left:10px}
+h2{font-size:1rem;margin:0 0 10px}
+p,small{color:var(--mut)}
+.bar,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bar{justify-content:space-between;margin:12px 0}
+button,input,select,textarea{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px;min-height:40px}
+button{cursor:pointer;background:var(--panel)}
+button.p{background:var(--yel);color:#161616;border-color:var(--yel);font-weight:700}
+button[aria-selected=true]{border-color:var(--yel);color:var(--yel)}
+:focus-visible{outline:2px solid var(--yel)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+.kpi b{display:block;font-size:1.2rem;font-variant-numeric:tabular-nums}
+.kpi.main{grid-column:1/-1;order:-1;background:var(--yel);color:#161616}
+.kpi.main b{font-size:2rem}.kpi.main small{color:#333}
+label input{width:100%;min-width:0}
+label{min-width:0;display:flex;flex-direction:column;gap:4px;color:var(--mut);font-size:.85rem}
+.grow{flex:1;min-width:180px}
+.msg{min-height:1.2em;margin:8px 0 0;color:var(--mut)}.msg.e{color:var(--red)}.msg.ok{color:var(--ok)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:1050px;font-variant-numeric:tabular-nums}
+th,td{padding:6px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mut);font-size:.78rem}
+td input{width:100%;min-width:64px}
+[hidden]{display:none!important}
+@media(min-width:800px){.grid{grid-template-columns:repeat(4,1fr)}#kpis{grid-template-columns:repeat(5,1fr)}.kpi.main{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Cotizador Pokémon TCG Chile</h1>
+  <p id="sub"></p>
+  <div class="bar">
+    <div class="row">
+      <button id="t1" aria-selected="true">1. Cotizador Retiros</button>
+      <button id="t2" aria-selected="false">2. Bases de Mazos</button>
+    </div>
+    <button id="exp" class="p">Exportar Excel</button>
+  </div>
+</header>
+
+<section id="v1">
+  <div class="grid" id="kpis"></div>
+  <p class="msg" id="alert"></p>
+
+  <div class="panel">
+    <h2>PARÁMETROS DEL NEGOCIO</h2>
+    <div class="grid">
+      <label>Capital Total (CLP)<input type="number" min="0" data-p="capital"></label>
+      <label>Dólar Compra Base (CLP)<input type="number" min="0" data-p="buy"></label>
+      <label>% Tope Pago Base<input type="number" min="0" max="100" data-p="top"></label>
+      <label>Dólar Venta Est. (CLP)<input type="number" min="0" data-p="sell"></label>
+    </div>
+    <p id="eff"></p>
+  </div>
+
+  <div class="panel">
+    <h2>ESCÁNER DE CARTAS POR FOTO (IA VISION)</h2>
+    <div class="row">
+      <input id="key" class="grow" type="password" placeholder="Google Gemini API Key" autocomplete="off">
+      <button id="eye">Mostrar</button>
+      <input id="model" aria-label="Modelo Gemini">
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input id="photo" class="grow" type="file" accept="image/*" capture="environment">
+      <button id="scan" class="p">Analizar Foto y Cotizar Automáticamente</button>
+    </div>
+    <p class="msg" id="sMsg">Revisa siempre lo detectado: la IA puede confundir ediciones.</p>
+  </div>
+
+  <div class="panel">
+    <h2>AGREGAR CARTA (BUSCADOR API TCGPLAYER O MANUAL)</h2>
+    <div class="row">
+      <input id="q" class="grow" placeholder="Nombre en inglés, ej. Charizard ex 125">
+      <button id="find" class="p">Buscar Precio TCGplayer</button>
+      <button id="manual">+ Fila Manual</button>
+      <button id="clear">Vaciar lista</button>
+    </div>
+    <details>
+      <summary>Proxy o API alternativa (opcional)</summary>
+      <input id="proxy" style="width:100%" placeholder="URL base compatible con https://api.tcgdex.net/v2/en/cards">
+    </details>
+    <p class="msg" id="fMsg"></p>
+    <div class="row" id="results"></div>
+  </div>
+
+  <div class="panel scroll">
+    <table>
+      <thead><tr><th>CARTA</th><th>SET / N°</th><th>CANT.</th><th>ESTADO</th><th>ROTACIÓN / LIQUIDEZ</th><th>PRECIO USD</th><th>TOTAL USD</th><th>% PAGO</th><th>OFERTA MÁX (CLP)</th><th>VENTA EST (CLP)</th><th>ACCIÓN</th></tr></thead>
+      <tbody id="tb"></tbody>
+    </table>
+    <p id="empty">Aún no hay cartas. Busca una, escanea una foto o agrega una fila manual.</p>
+  </div>
+</section>
+
+<section id="v2" hidden>
+  <div class="panel">
+    <h2>Nueva base de mazo</h2>
+    <div class="row">
+      <input id="dName" class="grow" placeholder="Nombre del mazo">
+      <button id="dSave" class="p">Guardar mazo</button>
+    </div>
+    <p>Una carta por línea: copias | nombre | set y número | precio USD | copias que ya tienes</p>
+    <textarea id="dList" style="width:100%" rows="6" placeholder="4 | Nombre carta | SET 123 | 1.50 | 1"></textarea>
+    <p class="msg" id="dMsg"></p>
+  </div>
+  <div id="decks"></div>
+</section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const num=v=>Math.max(0,parseFloat(String(v).replace(',','.'))||0);
+const clp=n=>'$'+Math.round(n).toLocaleString('es-CL');
+const usd=n=>'US$'+n.toFixed(2);
+const say=(id,t,c='')=>{$(id).textContent=t;$(id).className='msg '+c};
+
+// Factor por estado: ajusta el % de pago y la venta estimada (el precio USD es de mercado NM)
+const F={NM:1,LP:.85,MP:.65,HP:.45,DMG:.25};
+const LIQ=['Alta','Media','Baja','Por rotar'];
+let P={capital:500000,buy:800,top:70,sell:950,...load('cp_params',{})};
+let rows=load('cp_rows',[]), decks=load('cp_decks',[]);
+
+/* Fórmulas
+   Valor lote base CLP = USD × cant × dólar compra
+   % pago              = % manual, o tope × factor de estado
+   Oferta máx CLP      = valor base de la fila × % pago / 100
+   Venta est CLP       = USD × cant × dólar venta × factor de estado
+   Costo por dólar T1  = dólar compra × tope / 100  (800 × 70% = $560) */
+function calc(r){
+  const total=(r.price||(r.cl||0)/(P.sell||1))*r.qty, pct=r.pct??+(P.top*F[r.cond]).toFixed(1);
+  return {total,pct,base:total*P.buy,offer:total*P.buy*pct/100,sale:(r.cl?r.cl*r.qty:total*P.sell)*F[r.cond]};
+}
+function totals(){
+  return rows.reduce((a,r)=>{const c=calc(r);for(const k of ['total','base','offer','sale'])a[k]+=c[k];return a},{total:0,base:0,offer:0,sale:0});
+}
+function update(){
+  const t=totals(), real=t.base?t.offer/t.base*100:0, left=P.capital-t.offer;
+  $('kpis').innerHTML=[
+    ['Valor Lote (USD)',usd(t.total)],['Valor Lote Base (CLP)',clp(t.base)],
+    ['OFERTA MÁXIMA A PAGAR (CLP)',clp(t.offer),'main'],['% Real Pagado',real.toFixed(1)+'%'],
+    ['Capital Restante (CLP)',clp(left)],['Ganancia Bruta Est. (CLP)',clp(t.sale-t.offer)]
+  ].map(([n,v,c=''])=>`<div class="kpi ${c}"><small>${n}</small><b>${v}</b></div>`).join('');
+  say('alert',left<0?`La oferta supera tu capital por ${clp(-left)}.`:'','e');
+  $('sub').textContent=`Compra de Retiros · Dólar ${clp(P.buy)} · Tope ${P.top}% · Venta ${clp(P.sell)}`;
+  $('eff').textContent=`Costo efectivo por dólar (Tier 1): ${clp(P.buy)} × ${P.top}% = ${clp(P.buy*P.top/100)}`;
+  rows.forEach((r,i)=>{
+    const tr=$('tb').children[i], c=calc(r); if(!tr)return;
+    tr.querySelector('.tu').textContent=usd(c.total);
+    tr.querySelector('.of').textContent=clp(c.offer);
+    tr.querySelector('.ve').textContent=clp(c.sale);
+    const e=tr.querySelector('[data-k=pct]'); if(document.activeElement!==e)e.value=c.pct;
+  });
+  save('cp_rows',rows);
+}
+const opts=(list,v)=>list.map(o=>`<option ${o===v?'selected':''}>${o}</option>`).join('');
+function render(){
+  $('tb').innerHTML=rows.map((r,i)=>`<tr data-i="${i}">
+    <td><input data-k="name" value="${esc(r.name)}" style="min-width:150px"></td>
+    <td><input data-k="set" value="${esc(r.set)}"></td>
+    <td><input data-k="qty" type="number" min="0" value="${r.qty}"></td>
+    <td><select data-k="cond">${opts(Object.keys(F),r.cond)}</select></td>
+    <td><select data-k="liq">${opts(LIQ,r.liq)}</select></td>
+    <td><input data-k="price" type="number" min="0" step="0.01" value="${r.price}"></td>
+    <td class="tu"></td><td><input data-k="pct" type="number" min="0" max="100"></td>
+    <td class="of"></td><td class="ve"></td>
+    <td><div class="row" style="flex-wrap:nowrap"><button data-cl>${r.cl?clp(r.cl):'Precio CL'}</button><button data-del aria-label="Eliminar fila">✕</button></div></td></tr>`).join('');
+  $('empty').hidden=rows.length>0; update();
+}
+function add(c={}){
+  rows.push({name:String(c.name||''),set:String(c.set||''),qty:num(c.qty??1),cond:F[c.cond]?c.cond:'NM',liq:'Media',price:num(c.price),pct:null});
+  render();
+}
+$('tb').oninput=e=>{
+  const k=e.target.dataset.k, r=rows[e.target.closest('tr').dataset.i], v=e.target.value;
+  if(!k)return;
+  if(k==='pct')r.pct=v===''?null:Math.min(100,num(v));
+  else if(k==='qty'||k==='price')r[k]=num(v);
+  else r[k]=v;
+  if(k==='cond')r.pct=null;
+  update();
+};
+/* TCGmatch Chile (CLP), vía la función de Netlify. Buscar: 1 crédito; precio: 3 créditos */
+async function tcgmatch(query){
+  const res=await fetch('/api/tcgmatch?'+query,{signal:AbortSignal.timeout(15000)});
+  const j=await res.json().catch(()=>null);
+  if(!res.ok||!j?.data)throw Error(j?.error?.message||`HTTP ${res.status}: falta publicar la función en Netlify`);
+  return j.data;
+}
+async function chile(r){
+  $('results').innerHTML=''; say('fMsg','Buscando en TCGmatch…'); $('fMsg').scrollIntoView({block:'center'});
+  try{
+    const list=await tcgmatch('q='+encodeURIComponent(r.name));
+    say('fMsg',list.length?'Toca la carta correcta para traer su precio en pesos.':'TCGmatch no encontró esa carta.',list.length?'ok':'e');
+    for(const c of list){
+      const b=document.createElement('button');b.textContent=`${c.name} · ${c.set?.name||''} ${c.code||''}`;
+      b.onclick=async()=>{
+        try{
+          const d=await tcgmatch('id='+c.id);
+          if(!d.market)return say('fMsg','Esa carta no tiene vendedores hoy en TCGmatch.','e');
+          r.cl=d.market; render(); $('results').innerHTML='';
+          say('fMsg',`${c.name}: mercado ${clp(d.market)} (desde ${clp(d.low)}, ${d.listings} publicaciones).`,'ok');
+        }catch(e){say('fMsg','TCGmatch: '+e.message,'e')}
+      };
+      $('results').append(b);
+    }
+  }catch(e){say('fMsg','TCGmatch: '+e.message,'e')}
+}
+$('tb').onclick=e=>{
+  if(e.target.dataset.cl!==undefined)return chile(rows[e.target.closest('tr').dataset.i]);if(e.target.dataset.del!==undefined){rows.splice(e.target.closest('tr').dataset.i,1);render()}};
+document.querySelectorAll('[data-p]').forEach(i=>{
+  i.value=P[i.dataset.p];
+  i.oninput=()=>{P[i.dataset.p]=num(i.value);save('cp_params',P);update()};
+});
+
+/* Precios: TCGdex (gratis, sin clave), con precios de TCGplayer en USD */
+async function getJson(url){
+  const res=await fetch(url,{signal:AbortSignal.timeout(15000)});
+  if(!res.ok)throw Error('HTTP '+res.status);
+  return res.json();
+}
+async function search(q){
+  const base=$('proxy').value.trim()||'https://api.tcgdex.net/v2/en/cards';
+  const m=q.trim().match(/^(.*?)(?:\s+(\d+)(?:\/\d+)?)?$/);
+  let found=await getJson(`${base}?name=${encodeURIComponent(m[1])}`);
+  if(m[2])found=found.filter(c=>+c.localId===+m[2]);
+  const cards=await Promise.all(found.slice(-20).reverse().map(c=>getJson(`${base}/${encodeURIComponent(c.id)}`).catch(()=>null)));
+  return cards.flatMap(c=>Object.entries(c?.pricing?.tcgplayer||{}).flatMap(([v,p])=>{
+    const price=p?.marketPrice??p?.midPrice;
+    return price?[{name:c.name,set:`${c.set.name} ${+c.localId||c.localId} (${v})`,price}]:[];
+  }));
+}
+$('find').onclick=async()=>{
+  const q=$('q').value.trim(); if(!q)return say('fMsg','Escribe el nombre de una carta.','e');
+  say('fMsg','Buscando…'); $('results').innerHTML=''; $('find').disabled=true;
+  try{
+    const list=await search(q);
+    if(!list.length)say('fMsg','Sin precios para esa búsqueda. Prueba el nombre en inglés o usa "+ Fila Manual".','e');
+    else say('fMsg','Toca la versión correcta para agregarla.','ok');
+    list.forEach(c=>{const b=document.createElement('button');b.textContent=`${c.name} · ${c.set} · ${usd(c.price)}`;b.onclick=()=>add(c);$('results').append(b)});
+  }catch(e){
+    say('fMsg',`No se pudo consultar la API (${e.message}). Agregué una fila manual: escribe el precio de TCGplayer.`,'e');
+    add({name:q});
+  }
+  $('find').disabled=false;
+};
+$('q').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
+$('manual').onclick=()=>add();
+$('clear').onclick=()=>{if(confirm('¿Vaciar toda la lista?')){rows=[];render()}};
+
+/* Escáner Gemini */
+$('key').value=load('cp_key',''); $('model').value=load('cp_model','gemini-3.8-flash'); $('proxy').value=load('cp_proxy2','');
+for(const [id,k] of [['key','cp_key'],['model','cp_model'],['proxy','cp_proxy2']])$(id).onchange=()=>save(k,$(id).value.trim());
+$('eye').onclick=()=>{const h=$('key').type==='password';$('key').type=h?'text':'password';$('eye').textContent=h?'Ocultar':'Mostrar'};
+async function toJpeg(file){ // reduce la foto y convierte a JPEG
+  const img=await createImageBitmap(file), s=Math.min(1,2000/Math.max(img.width,img.height));
+  const c=document.createElement('canvas'); c.width=img.width*s; c.height=img.height*s;
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',.88).split(',')[1];
+}
+// Si Gemini está saturado (500/503): reintenta y luego prueba un modelo de respaldo
+async function gemini(opts){
+  const main=$('model').value.trim();
+  let res;
+  for(const [i,m] of [main,main,'gemini-3.6-flash','gemini-3.5-flash-lite'].entries()){
+    if(i){say('sMsg',`Gemini está saturado. Reintento ${i} de 3…`);await new Promise(r=>setTimeout(r,i*2000))}
+    res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`,opts);
+    if(res.status!==500&&res.status!==503)break;
+  }
+  return res;
+}
+$('scan').onclick=async()=>{
+  const key=$('key').value.trim(), file=$('photo').files[0];
+  if(!key)return say('sMsg','Falta la API Key de Gemini.','e');
+  if(!file)return say('sMsg','Elige o toma una foto primero.','e');
+  $('scan').disabled=true; say('sMsg','Analizando la foto…');
+  try{
+    const prompt='Identifica las cartas Pokémon TCG visibles. Responde solo un arreglo JSON: [{"name":"nombre en inglés","set":"nombre del set","number":"número impreso","qty":1,"condition":"NM|LP|MP|HP|DMG"}]. No inventes; si no hay cartas, responde [].';
+    const res=await gemini({
+      method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
+      body:JSON.stringify({contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:await toJpeg(file)}}]}],generationConfig:{responseMimeType:'application/json'}})});
+    const j=await res.json().catch(()=>({}));
+    if(!res.ok)throw Error(res.status===429?'Cuota agotada (429). Espera o revisa tu plan.':`HTTP ${res.status}: ${j.error?.message||'error'}`);
+    const txt=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.thought?'':p.text||'').join('').replace(/```(?:json)?/gi,'').trim();
+    let data; try{data=JSON.parse(txt.slice(txt.indexOf('['),txt.lastIndexOf(']')+1))}catch{throw Error('La respuesta no fue un JSON válido. Intenta otra foto.')}
+    if(!data.length)throw Error('0 cartas detectadas. Usa mejor luz y evita reflejos.');
+    let sin=0; const avisos=new Set(); $('results').innerHTML='';
+    for(const [i,c] of data.entries()){
+      say('sMsg',`Cotizando ${i+1} de ${data.length}…`);
+      const n=parseInt(c.number); let hit;
+      let l=[];
+      const norm=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+      try{
+        l=await search(c.name+(n?' '+n:''));
+        if(!l.length&&n)l=await search(c.name);
+        hit=l.find(x=>n&&norm(x.set).startsWith(norm(c.set))&&x.set.includes(' '+n+' ('));
+        if(!hit)avisos.add(l.length?'elige la versión correcta en los botones de abajo':'la API no encontró '+c.name);
+      }catch(e){avisos.add('la API de precios falló ('+e.message+')')}
+      if(!hit)sin++;
+      add({name:c.name,set:hit?hit.set:`${c.set||''} ${c.number||''}`,qty:c.qty,cond:c.condition,price:hit?.price});
+      if(!hit){
+        const r=rows.at(-1);
+        for(const x of l.slice(0,8)){
+          const b=document.createElement('button');b.textContent=`${x.name} · ${x.set} · ${usd(x.price)}`;
+          b.onclick=()=>{r.set=x.set;r.price=x.price;render()};$('results').append(b);
+        }
+        const a=document.createElement('a');a.target='_blank';a.rel='noopener';a.style.color='var(--yel)';
+        a.href='https://www.tcgplayer.com/search/pokemon/product?q='+encodeURIComponent(c.name+' '+(c.number||''));
+        a.textContent=`Ver ${c.name} en TCGplayer`;$('results').append(a);
+      }
+    }
+    say('sMsg',`${data.length} cartas agregadas. ${sin?`${sin} sin precio: ${[...avisos].join('; ')}. Revisa la sección Agregar carta.`:'Verifica la variante (holo, reverse).'}`,'ok');
+  }catch(e){say('sMsg',e instanceof TypeError&&/fetch/i.test(e.message)?'No se pudo conectar con Gemini. Abre la app desde un enlace web (https) en Chrome o Safari y revisa tu internet.':e.message,'e')}
+  $('scan').disabled=false;
+};
+
+/* Bases de mazos */
+function renderDecks(){
+  $('decks').innerHTML=decks.map((d,i)=>{
+    const sum=f=>d.cards.reduce((a,c)=>a+f(c),0), miss=c=>Math.max(0,c.qty-c.have);
+    return `<div class="panel"><h2>${esc(d.name)}</h2>
+    <p>${sum(c=>c.qty)} copias, faltan ${sum(miss)}<br>Costo estimado: ${usd(sum(c=>c.qty*c.price))} (${clp(sum(c=>c.qty*c.price)*P.sell)})<br>Faltantes: ${usd(sum(c=>miss(c)*c.price))} (${clp(sum(c=>miss(c)*c.price)*P.sell)})</p>
+    <div class="row"><button class="p" data-a="send" data-i="${i}">Enviar faltantes al cotizador</button><button data-a="edit" data-i="${i}">Editar</button><button data-a="del" data-i="${i}">Eliminar</button></div></div>`;
+  }).join('')||'<p>Guarda tu primera base para comparar costos.</p>';
+}
+$('dSave').onclick=()=>{
+  const name=$('dName').value.trim();
+  const cards=$('dList').value.split('\n').filter(l=>l.trim()).map(l=>{const [q,n,s,p,h]=l.split('|').map(x=>x.trim());return {qty:num(q),name:n||'',set:s||'',price:num(p||0),have:num(h||0)}});
+  if(!name||!cards.length||cards.some(c=>!c.qty||!c.name))return say('dMsg','Falta el nombre del mazo, o alguna línea no tiene copias y nombre.','e');
+  const i=decks.findIndex(d=>d.name===name); i<0?decks.push({name,cards}):decks[i]={name,cards};
+  save('cp_decks',decks); renderDecks(); say('dMsg','Mazo guardado.','ok');
+};
+$('decks').onclick=e=>{
+  const {a,i}=e.target.dataset, d=decks[i]; if(!a)return;
+  if(a==='send'){d.cards.filter(c=>c.qty>c.have).forEach(c=>add({...c,qty:c.qty-c.have}));tab(1)}
+  if(a==='edit'){$('dName').value=d.name;$('dList').value=d.cards.map(c=>[c.qty,c.name,c.set,c.price,c.have].join(' | ')).join('\n')}
+  if(a==='del'&&confirm(`¿Eliminar "${d.name}"?`)){decks.splice(i,1);save('cp_decks',decks);renderDecks()}
+};
+function tab(n){
+  for(const k of [1,2]){$('v'+k).hidden=k!==n;$('t'+k).setAttribute('aria-selected',k===n)}
+  if(n===2)renderDecks();
+}
+$('t1').onclick=()=>tab(1); $('t2').onclick=()=>tab(2);
+
+/* Exportar */
+$('exp').onclick=()=>{
+  const safe=v=>typeof v==='string'&&/^[=+\-@]/.test(v)?"'"+v:v; // evita fórmulas inyectadas
+  const data=[['Carta','Set / N°','Cant.','Estado','Liquidez','Precio USD','Total USD','% Pago','Oferta máx CLP','Venta est CLP','TCGmatch CLP c/u'],
+    ...rows.map(r=>{const c=calc(r);return [safe(r.name),safe(r.set),r.qty,r.cond,r.liq,r.price,+c.total.toFixed(2),c.pct,Math.round(c.offer),Math.round(c.sale),r.cl||'']})];
+  const t=totals();
+  data.push([],['TOTAL','','','','','',+t.total.toFixed(2),'',Math.round(t.offer),Math.round(t.sale)]);
+  try{
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(data),'Cotización');
+    XLSX.writeFile(wb,'cotizacion-pokemon.xlsx');
+  }catch{
+    const csv=data.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(';')).join('\r\n');
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));
+    a.download='cotizacion-pokemon.csv'; a.click();
+  }
+};
+render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+</script>
+</body>
+</html>
